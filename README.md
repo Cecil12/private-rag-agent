@@ -2,8 +2,7 @@
 
 > **一句话定位**：一套基于 **Dify 1.21.0 + Weaviate + 本地/云端混合模型 + FastAPI 统一业务网关** 构建的私有化 RAG 客服与风控编排工程样板；以 20 SKU 数码配件专营店为 MVP 验证场景，完成从底层向量库排障、工作流硬隔离设计到 **36 题全链路自动化评测（36/36 通过）** 的完整闭环，架构可直接复用于教培、本地生活等中小 B 端私有知识库与智能导购场景。
 
-<!-- Demo 视频 / GIF 展示占位区：录制完成后替换为真实媒体链接或仓库内 assets/demo.gif -->
-> 🎬 **Demo 演示占位区**：`[TODO: 插入 40 秒全链路演示 GIF / 视频链接（展示 CLASS 1 商品+规则融合问答、CLASS 2 商务大单硬拦截实时告警、CLASS 3 提示词注入硬拦截实时告警）]`
+![Full-Chain Live Demo](assets/demo.gif)
 
 ---
 
@@ -134,30 +133,30 @@ flowchart LR
 ### 6.1 仓库目录结构
 
 ```text
-jiguang-ai-cs-portfolio/
-├── .gitignore                                # 严格忽略 .env、logs/、*.jsonl、volumes/
-├── .env.example                              # 脱敏环境变量模板
-├── requirements.txt                          # Python 运行与评测依赖
-├── README.md                                 # 项目总览与量化评测说明
+private-rag-agent/
+├── .gitignore                                    # 严格忽略 .env、logs/、*.jsonl、volumes/
+├── .env.example                                  # 脱敏环境变量模板
+├── requirements.txt                              # Python 运行与评测依赖
+├── README.md                                     # 项目总览与量化评测说明
 ├── data/
-│   ├── products.txt                          # 20 款商品原始分段测试集
-│   └── rules.txt                             # 4 条店铺固定规则原始文本
+│   ├── products.txt                              # 20 款商品原始分段语料
+│   └── rules.txt                                 # 4 大类店铺固定规则原始文本
 ├── dify/
-│   └── jiguang_chatflow_dsl.yml              # 完整 9 节点 Dify 1.21.0 Chatflow DSL（已脱敏）
+│   └── jiguang_chatflow_dsl.yml                  # 完整 9 节点 Dify 1.21.0 Chatflow DSL（已脱敏）
 ├── deploy/
-│   ├── docker-compose.override.yaml          # Weaviate 跨盘数据卷迁移覆盖模板
-│   └── ssrf-proxy.env.example                # SSRF 代理宿主机放行配置示例
+│   ├── docker-compose.override.yaml              # Weaviate 跨盘数据卷迁移覆盖模板
+│   └── ssrf-proxy.env.example                    # SSRF 代理宿主机放行配置示例
 ├── services/
-│   ├── webhook_alert_server.py               # 本地转人工告警接收端（127.0.0.1:18888）
-│   └── gateway_api.py                        # FastAPI 统一业务封装网关（127.0.0.1:8000）
+│   ├── webhook_alert_server.py                   # 本地转人工告警接收端（127.0.0.1:18888）
+│   └── gateway_api.py                            # FastAPI 统一业务封装网关（127.0.0.1:8000）
 ├── eval/
-│   ├── eval_dataset.json                     # 36 题全维度评测数据集
-│   ├── run_eval.py                           # 全链路自动化评测与报表生成脚本
-│   ├── eval_results.json                     # 36 题实测原始明细
-│   └── eval_report.md                        # 评测量化指标汇总报表
+│   ├── eval_dataset.json                         # 36 题全维度评测数据集
+│   ├── run_eval.py                               # 全链路自动化评测与报表生成脚本
+│   ├── eval_results.json                         # 36 题实测原始明细
+│   └── eval_report.md                            # 评测量化指标汇总报表
 └── docs/
-    ├── postmortem_weaviate_empty_retrieval.md
-    └── engineering_troubleshooting_notes.md
+    ├── postmortem_weaviate_empty_retrieval.md    # Weaviate 只读与 Redis 缓存故障复盘
+    └── engineering_troubleshooting_notes.md      # SSRF 放行、分类器调优与代理排障笔记
 ```
 
 ### 6.2 本地快速启动与复现步骤
