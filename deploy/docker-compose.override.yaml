@@ -1,0 +1,19 @@
+# ==============================================================================
+# Dify Docker Compose Local Override — Weaviate 数据卷跨盘迁移示例
+#
+# 背景说明：
+#   Weaviate 默认启用磁盘保护阈值（80% 告警，90% 强制进入 READONLY 模式）。
+#   当宿主机系统盘（如 Windows C: 盘）使用率超过 90% 时，Weaviate 会锁定分片为只读，
+#   导致知识库分段批量写入失败且界面静默成功、召回返回空数组。
+#
+# 使用方式：
+#   1. 将本文件复制到 Dify 部署目录 `dify/docker/docker-compose.override.yaml`
+#   2. 将下方宿主机路径修改为空间充裕的数据盘目录（示例为 E:/dify-volumes/weaviate）
+#   3. 执行 `docker compose --profile weaviate up -d weaviate` 自动加载生效
+#   （详见 docs/postmortem_weaviate_empty_retrieval.md）
+# ==============================================================================
+
+services:
+  weaviate:
+    volumes: !override
+      - E:/dify-volumes/weaviate:/var/lib/weaviate

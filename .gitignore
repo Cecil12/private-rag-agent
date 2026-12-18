@@ -1,0 +1,32 @@
+# Local secrets & environment variables (NEVER commit real keys)
+.env
+.env.local
+.env.*.local
+deploy/*.env
+!deploy/*.env.example
+
+# Runtime logs & alert records
+logs/
+*.log
+*.jsonl
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Docker volumes & temporary backups
+volumes/
+*_backup.json
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
