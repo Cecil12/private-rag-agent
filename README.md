@@ -134,6 +134,8 @@ flowchart LR
 
 ```text
 private-rag-agent/
+├── assets/
+│   └── demo.gif                                  # 全链路实测与实时告警分屏演示
 ├── .gitignore                                    # 严格忽略 .env、logs/、*.jsonl、volumes/
 ├── .env.example                                  # 脱敏环境变量模板
 ├── requirements.txt                              # Python 运行与评测依赖
@@ -159,26 +161,54 @@ private-rag-agent/
     └── engineering_troubleshooting_notes.md      # SSRF 放行、分类器调优与代理排障笔记
 ```
 
-### 6.2 本地快速启动与复现步骤
+### 6.2 环境前置要求（无本地显卡也可运行）
 
-#### 1. 准备环境变量与 Python 依赖
+* **基础软件**：Docker Desktop（Linux 容器模式）、Git、Python `3.10+`。
+* **模型方案（二选一）**：
+  * **无本地显卡（新手推荐）**：直接注册云端 OpenAI 兼容平台（如硅基流动 SiliconFlow），一个 API Key 即可同时覆盖聊天大模型（LLM）、Embedding（`BAAI/bge-m3`）与 Rerank（`BAAI/bge-reranker-v2-m3`）。
+  * **本地推理**：通过 Ollama / vLLM / Strata 等框架暴露 OpenAI 兼容接口（需允许 `host.docker.internal` 访问）。
+
+### 6.3 从零安装与复现步骤
+
+#### 1. 部署官方 Dify（`1.21.0`）并配置模型供应商
+本仓库仅包含业务网关、DSL 编排模板与评测代码，不包含 Dify 本体。若本地尚未安装 Dify，请先在独立目录拉起官方版本：
+
 ```bash
+git clone --branch 1.21.0 --depth 1 https://github.com/langgenius/dify.git
+cd dify/docker
 cp .env.example .env
-# 编辑 .env，填入你本地 Dify 发布后的真实 DIFY_API_KEY（.env 已被 .gitignore 忽略）
-pip install -r requirements.txt
+docker compose up -d
 ```
 
-#### 2. 配置 Dify 工作流与 SSRF 放行
-1. 在本地 Dify（`1.21.0`）知识库中导入 `data/products.txt`（分段符 `---`，配置混合检索 + Rerank，关闭 Score 阈值）。
-2. 在 Dify 工作室点击「导入 DSL 文件」，选择 `dify/jiguang_chatflow_dsl.yml`，绑定刚创建的商品知识库并发布，获取 App API Key 填入 `.env`。
-3. 将 `deploy/ssrf-proxy.env.example` 复制到 Dify 部署目录 `docker/envs/infrastructure/ssrf-proxy.env`，并在 `docker/` 目录执行：
-   ```bash
-   docker compose up -d ssrf_proxy
-   ```
-   *(若宿主机系统盘空间紧张，可按 `deploy/docker-compose.override.yaml` 注释将 Weaviate 数据卷迁移至其他数据盘。)*
+启动完成后，浏览器访问 `http://localhost` 完成管理员初始化，进入右上角 **设置 → 模型供应商** 安装对应模型插件并填入 API Key，在 **系统模型设置** 中配好默认 LLM、Embedding 与 Rerank 模型。
 
-#### 3. 启动本地告警端与 FastAPI 统一业务网关
-分别在两个终端运行：
+*(提示：若宿主机系统盘空间紧张，可参考本仓库 `deploy/docker-compose.override.yaml` 将 Weaviate 数据卷挂载迁移至其他磁盘。)*
+
+#### 2. 克隆本仓库并安装 Python 依赖
+```bash
+git clone https://github.com/Cecil12/private-rag-agent.git
+cd private-rag-agent
+pip install -r requirements.txt
+cp .env.example .env
+```
+*(Windows CMD 环境可将 `cp` 替换为 `copy`，PowerShell 可直接执行上述命令。)*
+
+#### 3. 导入商品知识库与 Chatflow DSL（⚠️ 必做节点重绑）
+1. **创建知识库**：进入 Dify「知识库」，新建知识库并上传本仓库 `data/products.txt`。选择 **自定义分段**（分段标识符：`---`，分段重叠：`0`），索引选高质量，检索配置 **混合检索 + Rerank** 并 **关闭 Score 阈值**，等待全部 20 条分段状态变为可用。
+2. **导入工作流**：进入 Dify「工作室」点击 **导入 DSL 文件**，选中 `dify/jiguang_chatflow_dsl.yml`。
+3. **重绑模型与知识库**：打开导入后的画布，依次点开 **「问题分类器」** 和 **「LLM」** 两个节点，将默认绑定的本地模型切换为第 1 步配置好的自有模型；再点开 **「知识检索」** 节点，重新选择刚建好的商品知识库。
+4. **发布并填入密钥**：确认画布无红色报错后点击右上角 **发布**，进入左侧 **访问 API** 生成密钥（`app-...`），填入本仓库 `.env` 文件中的 `DIFY_API_KEY`（保持 `DIFY_BASE_URL=http://localhost/v1`）。
+
+#### 4. 配置 Dify SSRF 代理放行宿主机告警
+Dify 容器内 HTTP 请求节点默认禁止访问宿主机私网域名。将本仓库 `deploy/ssrf-proxy.env.example` 的配置复制到第 1 步官方 Dify 目录的 `dify/docker/envs/infrastructure/ssrf-proxy.env`（确保包含 `SSRF_PROXY_ALLOW_PRIVATE_DOMAINS=host.docker.internal`），并在 `dify/docker` 目录执行：
+
+```bash
+docker compose up -d ssrf_proxy
+```
+
+#### 5. 启动本地告警端与 FastAPI 统一业务网关
+回到 `private-rag-agent` 目录，分别在两个终端启动服务：
+
 ```bash
 # 终端 1：启动本地转人工告警接收端（127.0.0.1:18888/alert）
 python services/webhook_alert_server.py
@@ -187,11 +217,16 @@ python services/webhook_alert_server.py
 python services/gateway_api.py
 ```
 
-#### 4. 一键执行 36 题全链路自动化评测
+浏览器或终端访问 `http://127.0.0.1:8000/health`，返回健康状态即表示服务就绪。
+
+#### 6. 一键执行 36 题全链路自动化评测
+新开第 3 个终端运行评测脚本：
+
 ```bash
 python eval/run_eval.py
 ```
-运行完成后自动输出最新明细至 `eval/eval_results.json`、量化汇总报表至 `eval/eval_report.md`，同时网关访问日志与告警日志分别记录在被 Git 忽略的 `logs/gateway_access.jsonl` 与 `logs/handoff_alerts.jsonl`。
+
+运行完成后自动输出最新明细至 `eval/eval_results.json`、量化汇总报表至 `eval/eval_report.md`，网关访问日志与告警日志分别落盘在被 Git 忽略的 `logs/gateway_access.jsonl` 与 `logs/handoff_alerts.jsonl`。
 
 ---
 
