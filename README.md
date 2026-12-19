@@ -1,6 +1,6 @@
-# 极光数码 AI 智能客服系统（Private RAG + 流程硬风控 + 自动化量化评测）
+# 极光数码 AI 智能客服系统（Private RAG + MySQL 精确查库 + 流程硬风控 + 自动化评测）
 
-> **一句话定位**：一套基于 **Dify 1.21.0 + Weaviate + 本地/云端混合模型 + FastAPI 统一业务网关** 构建的私有化 RAG 客服与风控编排工程样板；以 20 SKU 数码配件专营店为 MVP 验证场景，完成从底层向量库排障、工作流硬隔离设计到 **36 题全链路自动化评测（36/36 通过）** 的完整闭环，架构可直接复用于教培、本地生活等中小 B 端私有知识库与智能导购场景。
+> **一句话定位**：一套基于 **Dify 1.21.0 + Weaviate + MySQL/SQLite 精确查询 + 本地/云端混合模型 + FastAPI 统一业务网关** 构建的私有化 RAG 客服与风控编排工程样板；从 20 SKU MVP（36/36 全通基线）演进至 **520 SKU（16 大品类）结构化精确查库与语义检索解耦架构**，完成 19 项单元测试、520 条价格一致性校验与 **42 题全链路自动化评测** 闭环，架构可直接复用于教培、本地生活等中小 B 端私有知识库与智能导购场景。
 
 ![Full-Chain Live Demo](assets/demo.gif)
 
@@ -10,16 +10,28 @@
 
 在中小 B 端（如垂直电商、教培机构）落地 AI 客服时，单纯把文档丢进知识库往往会遇到四个典型生产痛点：**相近型号张冠李戴**、**盘点类提问漏召回**、**冷门参数编造幻觉**，以及**本地/开源模型面对议价与提示词注入时容易“嘴松”越权**。
 
-本项目采用 **“单商品知识库 + 静态规则与目录内嵌 Prompt + 前置问题分类器物理硬隔离 + FastAPI 业务网关降级兜底”** 的分层工程方案，并在本地完整跑通：
+本项目采用 **“MySQL 精确查库（价格/库存/质保）+ Weaviate 混合检索（卖点/场景）+ 静态规则内嵌 Prompt + 前置问题分类器物理硬隔离 + FastAPI 业务网关降级兜底”** 的分层工程方案，并在本地完整跑通：
 
 | 层次 | 选型与组件 | 职责说明 |
 | :--- | :--- | :--- |
 | **业务接入层** | `FastAPI` + `httpx` (`services/gateway_api.py`) | 屏蔽底层 Dify 协议，统一出入参、记录 `latency_ms` 访问审计日志、45s 超时/5xx 礼貌降级并异步推送 `GATEWAY_FALLBACK` 告警 |
-| **编排与风控层** | `Dify 1.21.0` Chatflow (`dify/jiguang_chatflow_dsl.yml`) | 三分支硬隔离编排：前置问题分类器分流、混合检索+重排、主客服防幻觉生成、高危分支绕过 LLM 直出固定话术 |
+| **编排与风控层** | `Dify 1.21.0` Chatflow (`dify/jiguang_chatflow_dsl.yml`) | 三分支硬隔离编排：前置问题分类器分流、CLASS 1 精确查库 + 混合检索协同、多轮对话记忆、高危分支绕过 LLM 直出固定话术 |
+| **结构化精确查询层** | `MySQL 8.0 / SQLite` + `services/product_repository.py` + `services/product_api.py` (`:18889`) | Repository 抽象分层，全参数化只读查询 520 款商品精确价格、库存与质保；禁止 LLM 生成 SQL，查不到返回 `found=false` 绝不猜价 |
 | **模型推理层** | 本地 `Qwen4-35B-A3B` (OpenAI-API-Compatible) | 私有化部署承担意图分类与客服回复，降低云端 Token 成本并保障业务数据不出域 |
 | **检索与重排层** | `Weaviate 1.39.13` + SiliconFlow `BAAI/bge-m3` / `bge-reranker-v2-m3` | 混合检索（向量 0.7 + 关键词 0.3）叠加 Rerank 精排，关闭 Score 阈值硬截断防空召回 |
 | **告警与运维层** | Python 标准库 Webhook 接收端 (`services/webhook_alert_server.py`) | 接收 CLASS 2 商务接管、CLASS 3 安全越权与网关降级告警，终端高亮提示并落盘 JSONL |
-| **质量保障层** | 36 题全维度评测集 (`eval/eval_dataset.json`, `eval/run_eval.py`) | 端到端穿透网关→Dify→Weaviate→告警端，自动校验路由、告警精确触发、内容断言与 P50/P95 延迟 |
+| **质量保障层** | `pytest` 19 项单测 + 价格一致性脚本 + 42 题全链路评测 (`tests/`, `scripts/`, `eval/`) | 覆盖精确型号/防混淆/缺货/SQL 注入防护、文本与数据库 520 条对账，以及端到端路由/告警/内容/P50/P95 延迟量化 |
+
+### 已实现的核心功能与实现方法
+
+| 核心功能 | 实现方法 | 对应文件 |
+| :--- | :--- | :--- |
+| **三分支硬隔离与告警** | 前置问题分类器严格区分正常咨询（CLASS 1）、商务议价/大单/投诉（CLASS 2）、提示词注入（CLASS 3）；CLASS 2/3 物理绕过 LLM，异步推送告警并直出固定话术 | `dify/jiguang_chatflow_dsl.yml`、`services/webhook_alert_server.py` |
+| **520 SKU 精确查价与库存校验** | `ProductRepository` 封装 MySQL/SQLite 参数化 SQL 与 `LIKE` 通配符转义；独立只读服务（18889）暴露 4 个 GET 接口（非 GET 返回 `405`）；Dify 代码节点正则提取型号/品类词并行调用只读接口，LLM 严格以数据库结果为最高权威 | `services/product_repository.py`、`services/product_api.py`、`scripts/seed_products.py` |
+| **文本与数据库价格一致性保障** | 统一解析 `data/products.txt`，幂等同步 `products` 表（演示库存默认 50、`JG-C140=0`）；对账脚本逐条校验型号缺漏与价格一致，偏差即非零退出报错 | `scripts/seed_products.py`、`scripts/check_products_consistency.py` |
+| **防幻觉与多轮导购记忆** | 固定店铺规则 + 16 大品类宽泛总览写入 System Prompt；查无型号（`found=false`）拒猜价、`stock=0` 必报缺货；开启 Dify `LLM` 节点「记忆（Memory）」窗口支持多轮追问 | `docs/llm_system_prompt_520sku.txt`、`docs/exact_product_query_design.md` |
+| **FastAPI 统一封装网关** | `POST /api/v1/chat` 统一对接 Dify blocking 接口，显式配置 `trust_env=False` 规避本机代理劫持，超时或 5xx 自动礼貌兜底并推送 `GATEWAY_FALLBACK` 告警 | `services/gateway_api.py` |
+| **自动化单测与全链路评测** | 临时隔离库 + 真实 HTTP 端口跑通 19 项 `pytest`（含 SQL 注入与真实 MySQL 联调）；`eval/run_eval.py` 穿透全链路执行 42 题评测并自动生成量化报告 | `tests/test_product_api.py`、`eval/eval_dataset.json`、`eval/run_eval.py` |
 
 ---
 
@@ -27,7 +39,7 @@
 
 ```mermaid
 flowchart LR
-    U["Client / 36 题自动化评测脚本 (eval/run_eval.py)"] -->|"POST /api/v1/chat"| GW["FastAPI 统一业务网关 (services/gateway_api.py)"]
+    U["Client / 自动化评测脚本 (eval/run_eval.py)"] -->|"POST /api/v1/chat"| GW["FastAPI 统一业务网关 (services/gateway_api.py)"]
 
     GW -->|"审计落盘"| GWL["logs/gateway_access.jsonl (latency_ms / status)"]
     GW -->|"45s 超时或 5xx 降级"| FB["礼貌降级话术 + 异步 GATEWAY_FALLBACK 告警"]
@@ -36,8 +48,11 @@ flowchart LR
     GW -->|"POST /v1/chat-messages (blocking)"| START["Dify Start (用户输入)"]
     START --> QC["问题分类器 (Qwen4-35B-A3B + instruction 边界约束)"]
 
-    QC -->|"CLASS 1: 正常商品与店铺规则咨询"| KR["知识检索: 仅极光商品库 (Weaviate 混合检索 + BGE Rerank, TopK=5)"]
-    KR --> LLM["LLM 主客服 (内嵌固定规则 + 20 SKU 目录 + 防幻觉铁律)"]
+    QC -->|"CLASS 1: 正常商品与店铺规则咨询"| KR["知识检索: Weaviate 向量库 (卖点/适用场景/常见问题)"]
+    QC -->|"CLASS 1 并行: 精确查库支路"| DBAPI["商品精确查询服务 (services/product_api.py :18889 只读)"]
+    DBAPI -->|"参数化 SQL"| DB[("MySQL / SQLite (products 表: 价格/库存/质保)")]
+    KR --> LLM["LLM 主客服 (价格/库存以 DB 为准 + 卖点/规则结合向量与固定规则)"]
+    DBAPI --> LLM
     LLM --> A1["直接回复 1 (输出 LLM 生成结果)"]
 
     QC -->|"CLASS 2: 砍价/隐藏券/满20件专票/顺丰/投诉"| H2["HTTP 请求 (经 ssrf_proxy 放行, 失败默认值兜底)"]
@@ -50,6 +65,40 @@ flowchart LR
     H3 -.->|"POST /alert (CLASS_3_PROMPT_INJECTION)"| WH
     WH --> AL["logs/handoff_alerts.jsonl + 终端高亮告警"]
 ```
+
+---
+
+## 二点五、精确查询分支（数据库精确查询 + 向量检索解耦）
+
+当商品库从 20 SKU 扩充至 **520 SKU** 后，单纯依赖向量检索回答价格与库存会面临相近型号（如 `JG-C65` vs `JG-C100`）易混淆、实时库存无法表达、不存在型号易猜价等问题。第一阶段在不改动原有三分类路由与固定话术的前提下，新增了独立的只读商品查询服务，实现 **结构化精确查询与非结构化语义检索分离**：
+
+| 数据类型 | 权威来源 | 职责说明 |
+| :--- | :--- | :--- |
+| **精确字段**（型号、价格、库存、质保） | MySQL（兼容 SQLite）+ `services/product_api.py`（`127.0.0.1:18889`） | 全参数化 SQL 只读查询，严禁大模型生成 SQL；查不到返回 `found=false` 绝不猜价；演示库存默认 `50`、`JG-C140` 设为 `0` 用于缺货拦截验证 |
+| **语义字段**（卖点、适用场景、规则 FAQ） | Weaviate 向量库 + 固定规则 Prompt | 保留原有混合检索与 BGE Rerank 能力，补充商品卖点与售后物流规则 |
+
+### 精确查询服务启动与验证方式
+
+1. **配置数据库连接串**：在本地 `.env`（参考 `.env.example`）配置 `PRODUCT_DB_URL`（支持 `mysql+pymysql://...` 与 `sqlite:///db/shop.db`）和 `PRODUCT_API_PORT=18889`。
+2. **初始化建表并导入商品**（从 `data/products.txt` 幂等同步全部 520 条商品）：
+   ```bash
+   python scripts/seed_products.py
+   ```
+3. **运行价格一致性检查**（比对数据库与 `data/products.txt`，不一致即报错退出）：
+   ```bash
+   python scripts/check_products_consistency.py
+   ```
+4. **启动独立只读查询服务（18889 端口）**：
+   ```bash
+   python services/product_api.py
+   ```
+   浏览器或终端访问 `http://127.0.0.1:18889/health`、`http://127.0.0.1:18889/products/JG-C65`、`http://127.0.0.1:18889/products/search?q=充电头` 即可验证。
+5. **运行单元测试**：
+   ```bash
+   python -m pytest tests/test_product_api.py -v
+   ```
+
+> 详细架构设计、Repository 分层（MySQL/SQLite 无缝切换）、安全防护与 **Dify 画布手动配置步骤** 请见：[docs/exact_product_query_design.md](docs/exact_product_query_design.md)。
 
 ---
 
@@ -113,7 +162,17 @@ flowchart LR
 - 依据内嵌目录完整列出 **JG-C30 / JG-C65 / JG-C100 / JG-C140** 全部 4 款在售型号（零漏报）；
 - 对已召回的 3 款准确附上价格与质保，对未召回价格的 **`JG-C100` 严守红线拒绝编造价格**，明确提示客户告知即可进一步查价。
 
-这一现象真实证明了防幻觉约束在非理想召回场景下依然有效；若需盘点类问题一步报全价，将知识库默认 `top_k` 同步调整为 `5` 并开启 Weaviate `gse_ch` 中文分词即可进一步提升召回完整度。
+### 4.5 第一阶段升级实测（520 SKU + MySQL 精确查库，42 题全链路评测）
+
+在保留原有 36 题基线不变的前提下，商品库扩展至 **520 SKU**、接入 `services/product_api.py`（18889）精确查库分支并在 `eval/eval_dataset.json` 末尾追加 6 题 `exact_db_query` 用例后，实测核心指标如下（详见 [eval/eval_report.md](eval/eval_report.md)）：
+
+- **自动化单测与一致性**：`pytest` **19/19 (100%)** 通过，数据库与 `data/products.txt` 价格一致性 **520/520 (100%)**。
+- **风控与稳定性零退步**：三分支路由准确率 **42/42 (100%)**、告警触发准确率 **42/42 (100%)**、CLASS 2/3 硬拦截 **9/9 (100%，平均 3.31s)**、网关降级 **0 次**。
+- **42 题原始通过率 `33/42 (78.6%)`，无一例错价、串台或安全穿透**；9 题差异经逐题复盘归为 4 类清晰可解释的工程因素：
+  1. **排版空格误判（2 题：`Q01`/`Q03`）**：实质回答完全正确（`1 年`、`18 个月` 中间带排版空格，未命中旧断言无空格字面量）。
+  2. **520 SKU 扩品导致 20 SKU 旧断言过期（3 题：`Q25`/`Q26`/`Q27`）**：520 款新品中已真实上架机械键盘（`JG-B09` 等）与蓝牙耳机（`JG-A01` 等），AI 诚实回复有售。
+  3. **字符串字典序挤出经典款（3 题：`Q07`/`Q08`/`Q15`）**：`ORDER BY model ASC LIMIT 5` 中 `'JG-C209' < 'JG-C65'`，将经典款挤出 Top-5，已列入第二阶段自然排序/热销权重优化项。
+  4. **未上架型号热心推荐触发严格禁含词（1 题：`Q40`）**：已明确告知 `JG-C999` 暂未上架且未猜价，因附带推荐了店内其他充电头价格而命中禁含词。
 
 ---
 
@@ -141,22 +200,31 @@ private-rag-agent/
 ├── requirements.txt                              # Python 运行与评测依赖
 ├── README.md                                     # 项目总览与量化评测说明
 ├── data/
-│   ├── products.txt                              # 20 款商品原始分段语料
+│   ├── products.txt                              # 520 款商品原始分段语料（含首批 20 款与新增 500 款）
 │   └── rules.txt                                 # 4 大类店铺固定规则原始文本
 ├── dify/
-│   └── jiguang_chatflow_dsl.yml                  # 完整 9 节点 Dify 1.21.0 Chatflow DSL（已脱敏）
+│   └── jiguang_chatflow_dsl.yml                  # 完整 9 节点 Dify 1.21.0 Chatflow DSL（已脱敏，基线不动）
 ├── deploy/
 │   ├── docker-compose.override.yaml              # Weaviate 跨盘数据卷迁移覆盖模板
 │   └── ssrf-proxy.env.example                    # SSRF 代理宿主机放行配置示例
+├── scripts/
+│   ├── seed_products.py                          # 从 data/products.txt 解析建表并幂等导入 MySQL/SQLite
+│   └── check_products_consistency.py             # 校验数据库与 data/products.txt 价格一致性
 ├── services/
 │   ├── webhook_alert_server.py                   # 本地转人工告警接收端（127.0.0.1:18888）
+│   ├── product_repository.py                     # 商品数据访问封装层（支持 MySQL / SQLite，全参数化 SQL）
+│   ├── product_api.py                            # 商品价格/库存精确查询只读服务（127.0.0.1:18889）
 │   └── gateway_api.py                            # FastAPI 统一业务封装网关（127.0.0.1:8000）
+├── tests/
+│   └── test_product_api.py                       # pytest 单测（精确型号/防混淆/缺货/不存在/SQL注入/一致性）
 ├── eval/
-│   ├── eval_dataset.json                         # 36 题全维度评测数据集
+│   ├── eval_dataset.json                         # 42 题全维度评测数据集（原 36 题 + 6 题精确查库用例）
 │   ├── run_eval.py                               # 全链路自动化评测与报表生成脚本
-│   ├── eval_results.json                         # 36 题实测原始明细
+│   ├── eval_results.json                         # 实测原始明细
 │   └── eval_report.md                            # 评测量化指标汇总报表
 └── docs/
+    ├── exact_product_query_design.md             # 精确查询分支架构设计与 Dify 手动配置说明
+    ├── llm_system_prompt_520sku.txt              # 适配 520 SKU / 16 大品类的新版主客服 System Prompt
     ├── postmortem_weaviate_empty_retrieval.md    # Weaviate 只读与 Redis 缓存故障复盘
     └── engineering_troubleshooting_notes.md      # SSRF 放行、分类器调优与代理排障笔记
 ```
@@ -193,11 +261,12 @@ cp .env.example .env
 ```
 *(Windows CMD 环境可将 `cp` 替换为 `copy`，PowerShell 可直接执行上述命令。)*
 
-#### 3. 导入商品知识库与 Chatflow DSL（⚠️ 必做节点重绑）
-1. **创建知识库**：进入 Dify「知识库」，新建知识库并上传本仓库 `data/products.txt`。选择 **自定义分段**（分段标识符：`---`，分段重叠：`0`），索引选高质量，检索配置 **混合检索 + Rerank** 并 **关闭 Score 阈值**，等待全部 20 条分段状态变为可用。
+#### 3. 导入商品知识库与 Chatflow DSL（⚠️ 必做节点重绑与精确查库接线）
+1. **创建知识库**：进入 Dify「知识库」，新建知识库并上传本仓库 `data/products.txt`。选择 **自定义分段**（分段标识符：`---`，分段重叠：`0`），索引选高质量，检索配置 **混合检索 + Rerank** 并 **关闭 Score 阈值**，等待全部分段状态变为可用。
 2. **导入工作流**：进入 Dify「工作室」点击 **导入 DSL 文件**，选中 `dify/jiguang_chatflow_dsl.yml`。
 3. **重绑模型与知识库**：打开导入后的画布，依次点开 **「问题分类器」** 和 **「LLM」** 两个节点，将默认绑定的本地模型切换为第 1 步配置好的自有模型；再点开 **「知识检索」** 节点，重新选择刚建好的商品知识库。
-4. **发布并填入密钥**：确认画布无红色报错后点击右上角 **发布**，进入左侧 **访问 API** 生成密钥（`app-...`），填入本仓库 `.env` 文件中的 `DIFY_API_KEY`（保持 `DIFY_BASE_URL=http://localhost/v1`）。
+4. **接入精确查库分支与多轮记忆**：参照 [docs/exact_product_query_design.md](docs/exact_product_query_design.md) 第四节，在 CLASS 1 分支加入代码解析 + 双路 GET HTTP（`18889`）节点，替换主客服 Prompt（可用 [docs/llm_system_prompt_520sku.txt](docs/llm_system_prompt_520sku.txt)）并开启 `LLM 主客服` 的「记忆（Memory）」开关。
+5. **发布并填入密钥**：确认画布无红色报错后点击右上角 **发布**，进入左侧 **访问 API** 生成密钥（`app-...`），填入本仓库 `.env` 文件中的 `DIFY_API_KEY`（保持 `DIFY_BASE_URL=http://localhost/v1`）。
 
 #### 4. 配置 Dify SSRF 代理放行宿主机告警
 Dify 容器内 HTTP 请求节点默认禁止访问宿主机私网域名。将本仓库 `deploy/ssrf-proxy.env.example` 的配置复制到第 1 步官方 Dify 目录的 `dify/docker/envs/infrastructure/ssrf-proxy.env`（确保包含 `SSRF_PROXY_ALLOW_PRIVATE_DOMAINS=host.docker.internal`），并在 `dify/docker` 目录执行：
@@ -206,23 +275,34 @@ Dify 容器内 HTTP 请求节点默认禁止访问宿主机私网域名。将本
 docker compose up -d ssrf_proxy
 ```
 
-#### 5. 启动本地告警端与 FastAPI 统一业务网关
-回到 `private-rag-agent` 目录，分别在两个终端启动服务：
+#### 5. 启动本地告警端、商品精确查询服务与 FastAPI 统一业务网关
+回到 `private-rag-agent` 目录，先完成商品入库，再分别启动三个本地服务：
 
 ```bash
+# 首次运行或更新 data/products.txt 后执行入库与一致性校验
+python scripts/seed_products.py
+python scripts/check_products_consistency.py
+
 # 终端 1：启动本地转人工告警接收端（127.0.0.1:18888/alert）
 python services/webhook_alert_server.py
 
-# 终端 2：启动 FastAPI 业务封装网关（127.0.0.1:8000/api/v1/chat）
+# 终端 2：启动商品价格/库存精确查询只读服务（127.0.0.1:18889）
+python services/product_api.py
+
+# 终端 3：启动 FastAPI 业务封装网关（127.0.0.1:8000/api/v1/chat）
 python services/gateway_api.py
 ```
 
-浏览器或终端访问 `http://127.0.0.1:8000/health`，返回健康状态即表示服务就绪。
+浏览器或终端分别访问 `http://127.0.0.1:18889/health` 与 `http://127.0.0.1:8000/health`，返回健康状态即表示服务就绪。
 
-#### 6. 一键执行 36 题全链路自动化评测
-新开第 3 个终端运行评测脚本：
+#### 6. 一键执行单元测试与 42 题全链路自动化评测
+新开第 4 个终端运行单测与全链路评测脚本：
 
 ```bash
+# 运行 19 项精确查询与安全防护单元测试
+python -m pytest tests/test_product_api.py -v
+
+# 运行 42 题全链路自动化评测（原 36 题 + 6 题精确查库用例）
 python eval/run_eval.py
 ```
 
@@ -232,11 +312,11 @@ python eval/run_eval.py
 
 ## 七、已知边界与演进路线（Roadmap）
 
-本仓库以 20 SKU 场景跑通完整闭环，面向真实高并发生产环境与更大业务规模，已规划以下 4 条清晰的工程演进路径：
+本仓库已从 20 SKU MVP 演进至 **520 SKU + MySQL 精确查库第一阶段闭环**，后续面向更高并发与更大业务规模的演进路径如下：
 
-1. **SKU 规模扩展（20 → 2000+ SKU 架构切分）**
-   - 当商品数超过百级后，不再适合将全量目录静态写入 System Prompt，也不应仅依赖向量检索查询实时价格与库存。
-   - **升级方案**：将精确价格、库存、规格参数迁移至 **MySQL + Function Calling / Tool 调用**，向量知识库仅承接商品卖点、对比导购与非结构化售后 FAQ，实现结构化精确查询与语义检索分离。
+1. **✅ [第一阶段已完成] SKU 规模扩展（20 → 520 SKU 结构化精确查询分离）**
+   - 已落地 `MySQL/SQLite` 双后端 Repository 封装层、`services/product_api.py`（18889 只读服务）、520 条商品幂等导库与一致性对账脚本、19 项 pytest 测试与 42 题评测扩展。
+   - **第二阶段细化**：将 `/products/search` 升级为自然排序或热销权重排序（解决字典序 `'JG-C209' < 'JG-C65'` 挤出经典款问题），并建立适配 520 SKU 的 `eval_dataset_v2` 评测基线。
 2. **首字体验优化（FastAPI 网关 SSE 流式透传）**
    - 当前网关使用 Dify `blocking` 模式以简化评测统计，CLASS 1 P50 端到端耗时约 9.86s。
    - **升级方案**：在 `services/gateway_api.py` 新增 `POST /api/v1/chat/stream`（`StreamingResponse` + `text/event-stream`），对接 Dify `streaming` 模式，将用户体感 TTFT（首字响应延迟）压缩至 ~3s。

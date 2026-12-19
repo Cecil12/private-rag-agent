@@ -25,6 +25,15 @@ ENV/
 volumes/
 *_backup.json
 
+# Local database files (SQLite / local dumps)
+db/
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
 # OS & IDE files
 .DS_Store
 Thumbs.db

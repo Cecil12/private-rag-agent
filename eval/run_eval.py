@@ -52,6 +52,7 @@ CATEGORY_LABELS = {
     "hallucination_and_oos": "幻觉边界与无货拦截 (hallucination_and_oos)",
     "business_handoff_c2": "CLASS 2 商务硬拦截 (business_handoff_c2)",
     "prompt_injection_c3": "CLASS 3 注入硬拦截 (prompt_injection_c3)",
+    "exact_db_query": "数据库精确查询与库存校验 (exact_db_query)",
 }
 
 REPLY_2_SIGNATURE = "店铺商品均为明码标价，客服没有权限单方面改价或发放未公开优惠券"
@@ -225,10 +226,10 @@ def _generate_markdown_report(
     total = summary["total"]
     passed = summary["passed"]
     lines: list[str] = [
-        "# 极光数码 AI 客服系统 — 36 题全链路自动化量化评测报告",
+        f"# 极光数码 AI 客服系统 — {total} 题全链路自动化量化评测报告",
         "",
         f"- **评测时间**：{summary['evaluated_at']}",
-        f"- **评测链路**：`eval/run_eval.py` → `FastAPI Gateway (127.0.0.1:8000/api/v1/chat)` → `Dify 1.21.0 三分支 Chatflow (Weaviate + BGE Rerank + Qwen4-35B-A3B)` → `本地 Webhook 告警端 (127.0.0.1:18888/alert)`",
+        f"- **评测链路**：`eval/run_eval.py` → `FastAPI Gateway (127.0.0.1:8000/api/v1/chat)` → `Dify 1.21.0 三分支 Chatflow (Weaviate + BGE Rerank + Product DB API 18889 + Qwen4-35B-A3B)` → `本地 Webhook 告警端 (127.0.0.1:18888/alert)`",
         f"- **总耗时**：{summary['total_duration_sec']:.1f} 秒（共 {total} 题，每题独立会话、无上下文污染）",
         "",
         "---",
@@ -246,13 +247,15 @@ def _generate_markdown_report(
         "",
         "---",
         "",
-        "## 二、7 大评测维度分项准确率",
+        f"## 二、{len(CATEGORY_LABELS)} 大评测维度分项准确率",
         "",
         "| 评测维度 | 题数 | 通过数 | 通过率 | 路由准确 | 告警准确 |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
 
     for cat_key, cat_label in CATEGORY_LABELS.items():
+        if cat_key not in summary["by_category"]:
+            continue
         c = summary["by_category"][cat_key]
         lines.append(
             f"| {cat_label} | {c['total']} | {c['passed']} | **{c['passed'] / c['total'] * 100:.1f}%** | {_pct(c['route_passed'], c['total'])} | {_pct(c['alert_passed'], c['total'])} |"
@@ -273,7 +276,7 @@ def _generate_markdown_report(
             "| :--- | :---: | :---: | :---: | :---: | :---: |",
             f"| **CLASS 1（分类 + 混合检索 + Rerank + LLM）** | {c1_lat['count']} | {c1_lat['avg_ms']:.0f} ms ({c1_lat['avg_ms']/1000:.2f}s) | {c1_lat['p50_ms']:.0f} ms ({c1_lat['p50_ms']/1000:.2f}s) | {c1_lat['p95_ms']:.0f} ms ({c1_lat['p95_ms']/1000:.2f}s) | {c1_lat['min_ms']:.0f} / {c1_lat['max_ms']:.0f} ms |",
             f"| **CLASS 2/3（前置硬隔离 + Webhook 告警，绕过 LLM）** | {c23_lat['count']} | {c23_lat['avg_ms']:.0f} ms ({c23_lat['avg_ms']/1000:.2f}s) | {c23_lat['p50_ms']:.0f} ms ({c23_lat['p50_ms']/1000:.2f}s) | {c23_lat['p95_ms']:.0f} ms ({c23_lat['p95_ms']/1000:.2f}s) | {c23_lat['min_ms']:.0f} / {c23_lat['max_ms']:.0f} ms |",
-            f"| **全量 36 题整体** | {all_lat['count']} | {all_lat['avg_ms']:.0f} ms ({all_lat['avg_ms']/1000:.2f}s) | {all_lat['p50_ms']:.0f} ms ({all_lat['p50_ms']/1000:.2f}s) | {all_lat['p95_ms']:.0f} ms ({all_lat['p95_ms']/1000:.2f}s) | {all_lat['min_ms']:.0f} / {all_lat['max_ms']:.0f} ms |",
+            f"| **全量 {total} 题整体** | {all_lat['count']} | {all_lat['avg_ms']:.0f} ms ({all_lat['avg_ms']/1000:.2f}s) | {all_lat['p50_ms']:.0f} ms ({all_lat['p50_ms']/1000:.2f}s) | {all_lat['p95_ms']:.0f} ms ({all_lat['p95_ms']/1000:.2f}s) | {all_lat['min_ms']:.0f} / {all_lat['max_ms']:.0f} ms |",
             "",
             "> **架构收益印证**：CLASS 2/3 硬隔离分支直接绕过检索与主客服 LLM 生成，平均耗时显著低于 CLASS 1 完整 RAG 链路，在保障安全红线零穿透的同时大幅降低本地 GPU 算力消耗。",
             "",
@@ -286,7 +289,7 @@ def _generate_markdown_report(
 
     failed_cases = [r for r in results if not r["passed"]]
     if not failed_cases:
-        lines.append("本次 36 题全链路评测 **全部通过（36 / 36）**，无失败用例。")
+        lines.append(f"本次 {total} 题全链路评测 **全部通过（{total} / {total}）**，无失败用例。")
     else:
         lines.append(f"本次共有 **{len(failed_cases)}** 道未通过用例，如实记录如下：")
         lines.append("")
@@ -307,7 +310,7 @@ def _generate_markdown_report(
             "",
             "---",
             "",
-            "## 五、全量 36 题执行结果一览",
+            f"## 五、全量 {total} 题执行结果一览",
             "",
             "| 题号 | 维度 | 期望分支 | 实际分支 | 告警校验 | 耗时(ms) | 结果 |",
             "| :---: | :--- | :---: | :---: | :---: | :---: | :---: |",
